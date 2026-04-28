@@ -47,6 +47,67 @@ def classify_status(curr_close: float, curr_ma30: float) -> tuple[str, float]:
     return status, dist
 
 
+def _with_market_prefix(code: str) -> str:
+    """给纯数字代码加 sh/sz/bj 前缀（新浪、腾讯接口要求）。"""
+    code = str(code).zfill(6)
+    if code.startswith(("60", "68", "9", "11", "13", "5")):
+        return f"sh{code}"
+    if code.startswith(("00", "30", "20")):
+        return f"sz{code}"
+    if code.startswith(("4", "8")):
+        return f"bj{code}"
+    return code
+
+
+def _normalize_daily(df: pd.DataFrame) -> pd.DataFrame:
+    """把不同源的日线 DataFrame 统一成包含「日期」「收盘」两列。"""
+    rename_map = {"date": "日期", "close": "收盘"}
+    df = df.rename(columns=rename_map)
+    return df[["日期", "收盘"]].copy()
+
+
+def fetch_daily(code: str, start_date: str) -> pd.DataFrame | None:
+    """
+    多源回退获取前复权日线，顺序：新浪 → 腾讯 → 东方财富。
+
+    返回包含「日期」「收盘」两列的 DataFrame；全部失败返回 None。
+    """
+    full_symbol = _with_market_prefix(code)
+    end_date = datetime.now().strftime("%Y%m%d")
+
+    # 1) 新浪
+    try:
+        df = ak.stock_zh_a_daily(
+            symbol=full_symbol, start_date=start_date, end_date=end_date, adjust="qfq"
+        )
+        if df is not None and len(df) > 0:
+            return _normalize_daily(df)
+    except Exception:
+        pass
+
+    # 2) 腾讯
+    try:
+        df = ak.stock_zh_a_hist_tx(
+            symbol=full_symbol, start_date=start_date, end_date=end_date, adjust="qfq"
+        )
+        if df is not None and len(df) > 0:
+            return _normalize_daily(df)
+    except Exception:
+        pass
+
+    # 3) 东方财富（默认）
+    try:
+        df = ak.stock_zh_a_hist(
+            symbol=code, period="daily", start_date=start_date, adjust="qfq"
+        )
+        if df is not None and len(df) > 0:
+            return df[["日期", "收盘"]].copy()
+    except Exception:
+        pass
+
+    return None
+
+
 def get_stock_analysis() -> pd.DataFrame:
     print("正在获取全A股个股名单...")
     # 1. 获取全A股代码与名称
@@ -75,10 +136,8 @@ def get_stock_analysis() -> pd.DataFrame:
             print(f"  进度: {i}/{total}")
 
         try:
-            # 2. 获取历史日线数据 (前复权)
-            df_daily = ak.stock_zh_a_hist(
-                symbol=code, period="daily", start_date=START_DATE, adjust="qfq"
-            )
+            # 2. 获取历史日线数据 (前复权) —— 多源回退：新浪 -> 腾讯 -> 东方财富
+            df_daily = fetch_daily(code, START_DATE)
             if df_daily is None or len(df_daily) < MIN_DAILY_BARS:
                 continue
 
@@ -114,12 +173,17 @@ def get_stock_analysis() -> pd.DataFrame:
             status, dist = classify_status(curr_close, curr_ma30)
 
             # 6. 获取估值数据 (PE 及历史百分位)
-            try:
-                indicator_df = ak.stock_a_indicator_lg(symbol=code)
-                curr_pe = indicator_df["pe"].iloc[-1]
-                pe_percentile = (indicator_df["pe"] < curr_pe).mean() * 100
-            except Exception:
-                curr_pe, pe_percentile = np.nan, np.nan
+            # 注意: akshare 1.18.x 已移除 stock_a_indicator_lg；
+            #       老版本仍可用，新版本会保持 NaN（不影响主流程）。
+            curr_pe, pe_percentile = np.nan, np.nan
+            indicator_fn = getattr(ak, "stock_a_indicator_lg", None)
+            if indicator_fn is not None:
+                try:
+                    indicator_df = indicator_fn(symbol=code)
+                    curr_pe = indicator_df["pe"].iloc[-1]
+                    pe_percentile = (indicator_df["pe"] < curr_pe).mean() * 100
+                except Exception:
+                    pass
 
             results.append(
                 {
