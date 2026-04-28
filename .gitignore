@@ -3,4 +3,5 @@ venv/
 .venv/
 output/
 logs/
+cache/
 .DS_Store

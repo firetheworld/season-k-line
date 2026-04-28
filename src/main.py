@@ -28,6 +28,11 @@ SLEEP_BETWEEN = 3.0              # 每只股票之间的休眠秒数，避免被
 # 输出目录：项目根目录下的 output/
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = PROJECT_ROOT / "output"
+
+# 本地缓存：把全 A 股日线/名单缓存下来，命中缓存就不再调外网
+USE_CACHE = True                 # 是否启用缓存
+CACHE_DIR = PROJECT_ROOT / "cache"
+CACHE_TTL_DAYS = 7             # 缓存有效期（天），到期后下次访问会自动重拉
 # =====================================================
 
 
@@ -108,14 +113,124 @@ def fetch_daily(code: str, start_date: str) -> pd.DataFrame | None:
     return None
 
 
-def get_stock_analysis() -> pd.DataFrame:
-    print("正在获取全A股个股名单...")
-    # 1. 获取全A股代码与名称
-    # 使用 stock_info_a_code_name (走交易所静态数据，更稳定)
-    # 替代 stock_zh_a_spot_em (push2.eastmoney.com 该接口在部分网络环境下被拒)
-    code_name_df = ak.stock_info_a_code_name().rename(
+# ===================== 本地缓存 =====================
+def _is_cache_fresh(p: Path, ttl_days: int) -> bool:
+    """文件存在且最后修改时间在 ttl_days 内则视为新鲜。"""
+    if not p.exists():
+        return False
+    age_days = (time.time() - p.stat().st_mtime) / 86400.0
+    return age_days < ttl_days
+
+
+def _cache_path_daily(code: str) -> Path:
+    return CACHE_DIR / "daily" / f"{code}.pkl"
+
+
+def _cache_path_stock_list() -> Path:
+    return CACHE_DIR / "stock_list.pkl"
+
+
+def get_stock_list_cached() -> pd.DataFrame:
+    """带缓存的股票名单获取。每 CACHE_TTL_DAYS 天刷新一次。"""
+    p = _cache_path_stock_list()
+    if USE_CACHE and _is_cache_fresh(p, CACHE_TTL_DAYS):
+        try:
+            return pd.read_pickle(p)
+        except Exception:
+            pass
+
+    df = ak.stock_info_a_code_name().rename(
         columns={"code": "代码", "name": "名称"}
     )
+    if USE_CACHE:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            df.to_pickle(p)
+        except Exception:
+            pass
+    return df
+
+
+def fetch_daily_cached(code: str, start_date: str) -> tuple[pd.DataFrame | None, str]:
+    """
+    带缓存的日线获取（支持增量追加）。
+
+    返回 (df, status)：
+      - "hit"         : 完全使用缓存，未访问网络
+      - "incremental" : 缓存命中后补拉了若干新行并 append
+      - "miss"        : 缓存不存在/损坏/过期，整段重拉
+    df 失败为 None。
+    """
+    # 关闭缓存：直接走网络
+    if not USE_CACHE:
+        return fetch_daily(code, start_date), "miss"
+
+    p = _cache_path_daily(code)
+
+    # 1) 没缓存或已过期：完整拉一次
+    if not _is_cache_fresh(p, CACHE_TTL_DAYS):
+        df = fetch_daily(code, start_date)
+        if df is not None and len(df) > 0:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                df.to_pickle(p)
+            except Exception:
+                pass
+        return df, "miss"
+
+    # 2) 读缓存；损坏则当作 miss 重拉
+    try:
+        cached = pd.read_pickle(p)
+    except Exception:
+        df = fetch_daily(code, start_date)
+        if df is not None and len(df) > 0:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                df.to_pickle(p)
+            except Exception:
+                pass
+        return df, "miss"
+
+    # 3) 判断是否需要增量
+    if cached is None or len(cached) == 0:
+        return cached, "hit"
+
+    last_date = pd.to_datetime(cached["日期"].iloc[-1]).date()
+    today = datetime.now().date()
+    if last_date >= today:
+        return cached, "hit"
+
+    # 4) 拉增量
+    next_start = (last_date + pd.Timedelta(days=1)).strftime("%Y%m%d")
+    delta = fetch_daily(code, next_start)
+    if delta is None or len(delta) == 0:
+        # 没新行（停牌/周末/节假日），刷新 mtime 以延长 TTL
+        try:
+            p.touch()
+        except Exception:
+            pass
+        return cached, "hit"
+
+    # 5) 合并去重并写回
+    merged = pd.concat([cached, delta], ignore_index=True)
+    merged["日期"] = pd.to_datetime(merged["日期"])
+    merged = (
+        merged.drop_duplicates(subset="日期", keep="last")
+        .sort_values("日期")
+        .reset_index(drop=True)
+    )
+    try:
+        merged.to_pickle(p)
+    except Exception:
+        pass
+    return merged, "incremental"
+# ====================================================
+
+
+def get_stock_analysis() -> pd.DataFrame:
+    print("正在获取全A股个股名单（带本地缓存）...")
+    # 1. 获取全A股代码与名称（命中缓存就不再访问外网）
+    code_name_df = get_stock_list_cached()
     # 剔除ST、新股
     stock_list = code_name_df[
         ~code_name_df["名称"].str.contains("ST|N|C", na=False)
@@ -126,6 +241,8 @@ def get_stock_analysis() -> pd.DataFrame:
 
     results = []
     total = len(stock_list)
+    cache_hits = 0
+    cache_incremental = 0
     print(f"开始分析 {total} 只股票，由于季线计算涉及历史数据，请耐心等待...")
 
     for i, (_, row) in enumerate(stock_list.iterrows(), start=1):
@@ -133,11 +250,18 @@ def get_stock_analysis() -> pd.DataFrame:
         name = row["名称"]
 
         if i % 50 == 0:
-            print(f"  进度: {i}/{total}")
+            print(
+                f"  进度: {i}/{total}  "
+                f"(纯命中: {cache_hits} / 增量: {cache_incremental})"
+            )
 
         try:
-            # 2. 获取历史日线数据 (前复权) —— 多源回退：新浪 -> 腾讯 -> 东方财富
-            df_daily = fetch_daily(code, START_DATE)
+            # 2. 获取历史日线数据 (前复权) —— 多源回退 + 本地缓存（增量追加）
+            df_daily, cache_status = fetch_daily_cached(code, START_DATE)
+            if cache_status == "hit":
+                cache_hits += 1
+            elif cache_status == "incremental":
+                cache_incremental += 1
             if df_daily is None or len(df_daily) < MIN_DAILY_BARS:
                 continue
 
@@ -202,7 +326,11 @@ def get_stock_analysis() -> pd.DataFrame:
             )
 
             if SLEEP_BETWEEN > 0:
-                time.sleep(SLEEP_BETWEEN)
+                if cache_status == "miss":
+                    time.sleep(SLEEP_BETWEEN)
+                elif cache_status == "incremental":
+                    # 增量请求只拉几行，少 sleep
+                    time.sleep(min(SLEEP_BETWEEN, 0.5))
 
         except Exception:
             # 单只股票失败不影响整体
@@ -216,7 +344,11 @@ def get_stock_analysis() -> pd.DataFrame:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     output_file = OUTPUT_DIR / f"A股季线形态分析_{datetime.now().strftime('%Y%m%d')}.xlsx"
     report_df.to_excel(output_file, index=False)
-    print(f"分析完成，符合条件 {len(report_df)} 只，报表已生成: {output_file}")
+    print(
+        f"分析完成，符合条件 {len(report_df)} 只，"
+        f"纯命中 {cache_hits}/{total}，增量 {cache_incremental}/{total}，"
+        f"报表已生成: {output_file}"
+    )
     return report_df
 
 

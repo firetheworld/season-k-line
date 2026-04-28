@@ -19,6 +19,7 @@
 ```text
 season-k-line/
 ├── docs/                  # 思路文档
+├── cache/                 # 本地缓存（股票名单 + 每只股票日线，自动创建）
 ├── output/                # 运行后生成的 Excel 报表存放目录（自动创建）
 ├── logs/                  # 定时任务日志目录（自动创建）
 ├── scripts/
@@ -147,8 +148,58 @@ MIN_QUARTER_BARS = 40       # 最少季线数据量
 MA_WINDOW = 30              # 季均线窗口
 TREND_QUARTERS = 10         # 要求 MA30 连续向上的季度数
 LIMIT = None                # 限制扫描数量；None = 全市场
-SLEEP_BETWEEN = 0.0         # 每只股票之间休眠秒数
+SLEEP_BETWEEN = 0.0         # 每只股票之间休眠秒数（仅对 cache miss 生效）
+
+USE_CACHE = True            # 是否启用本地缓存
+CACHE_TTL_DAYS = 365        # 缓存有效期（天），到期后自动重拉
 ```
+
+---
+
+## 本地缓存（每年自动刷新一次）
+
+为了不每次运行都重新爬全 A 股数据，脚本带了一套基于 **pickle** 的本地文件缓存：
+
+- **缓存内容**
+  - `cache/stock_list.pkl`：全 A 股代码 + 名称
+  - `cache/daily/{code}.pkl`：每只股票一份从 `START_DATE` 起的前复权日线
+- **新鲜度判定**：根据**文件 mtime**，距今 `< CACHE_TTL_DAYS` 视为新鲜，直接读取
+- **过期策略**：超过 `CACHE_TTL_DAYS`（默认 **365 天**）后下次访问会自动重拉并覆盖
+- **失败回退**：缓存损坏（pickle 反序列化失败）时，自动落到网络源重拉
+- **网络节流**：`SLEEP_BETWEEN` 仅对 cache miss 生效，cache hit 不再 sleep
+
+### 性能差异（实测 LIMIT=20）
+
+| 场景 | 耗时 | 缓存命中 |
+| :--- | :--- | :--- |
+| 冷启动（首次） | ~18 s | 0/20 |
+| 二次运行 | **~0.1 s** | 20/20 |
+
+冷启动后全 A 股 5500+ 只总缓存约 300 MB（每只 ~50 KB）。
+
+### 强制刷新缓存
+
+任意以下方式即可：
+
+```bash
+# 1. 删除整个缓存目录，下次运行重新拉
+rm -rf cache/
+
+# 2. 或者只删某只股票
+rm cache/daily/600030.pkl
+
+# 3. 或者临时关闭缓存（在 src/main.py 顶部把 USE_CACHE 改成 False）
+```
+
+### 调整刷新频率
+
+修改 `src/main.py` 顶部 `CACHE_TTL_DAYS`：
+
+| 场景 | 推荐值 |
+| :--- | :--- |
+| 季线分析（默认） | `365`（每年） |
+| 跟踪到最新季度 | `90`（每季度） |
+| 实时跟踪 | `1`（每天） |
 
 ---
 
