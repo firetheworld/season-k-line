@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv venv:*)",
+      "Bash(uv pip install:*)",
+      "Bash(.venv/bin/python -c \"import akshare; print\\(''akshare'', akshare.__version__\\)\")",
+      "Bash(.venv/bin/python -c \"\nimport sys\nsys.path.insert\\(0, ''src''\\)\nimport main\nmain.LIMIT = 30          # 演示用：只跑前 30 只，避免等待时间过长\nmain.get_stock_analysis\\(\\)\n\")",
+      "Bash(env:*)",
+      "Bash(scutil --proxy:*)",
+      "Bash(NO_PROXY=\"*\" no_proxy=\"*\" .venv/bin/python -c \"\nimport sys\nsys.path.insert\\(0, ''src''\\)\nimport main\nmain.LIMIT = 30\nmain.get_stock_analysis\\(\\)\n\")",
+      "Bash(curl:*)",
+      "Bash(.venv/bin/python -c:*)",
+      "Bash(nc:*)",
+      "Bash(dig:*)"
+    ]
+  }
+}
