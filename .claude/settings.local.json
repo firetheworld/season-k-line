@@ -11,7 +11,8 @@
       "Bash(curl:*)",
       "Bash(.venv/bin/python -c:*)",
       "Bash(nc:*)",
-      "Bash(dig:*)"
+      "Bash(dig:*)",
+      "Bash(chmod:*)"
     ]
   }
 }

@@ -20,6 +20,9 @@
 season-k-line/
 ├── docs/                  # 思路文档
 ├── output/                # 运行后生成的 Excel 报表存放目录（自动创建）
+├── logs/                  # 定时任务日志目录（自动创建）
+├── scripts/
+│   └── run.sh             # 定时任务包装脚本（被 cron 调用）
 ├── src/
 │   └── main.py            # 主脚本
 ├── requirements.txt       # Python 依赖
@@ -145,6 +148,77 @@ MA_WINDOW = 30              # 季均线窗口
 TREND_QUARTERS = 10         # 要求 MA30 连续向上的季度数
 LIMIT = None                # 限制扫描数量；None = 全市场
 SLEEP_BETWEEN = 0.0         # 每只股票之间休眠秒数
+```
+
+---
+
+## 定时调度（每周一至周五 20:00 自动执行）
+
+仓库已附带包装脚本 `scripts/run.sh`，它会：
+
+1. `cd` 到项目根目录
+2. 优先使用项目内 `.venv/bin/python` 执行 `src/main.py`
+3. 自动创建 `logs/` 目录，把每次运行的输出落到 `logs/run_YYYYMMDD_HHMMSS.log`
+
+### 1. 确保脚本可执行
+
+```bash
+chmod +x scripts/run.sh
+# 手动跑一次验证（结果会写到 logs/）
+./scripts/run.sh && tail -n 20 logs/run_*.log | tail -n 20
+```
+
+### 2. 编辑 crontab
+
+执行：
+
+```bash
+crontab -e
+```
+
+在打开的 cron 配置中加入下面这一行（**把路径换成本机仓库的绝对路径**）：
+
+```cron
+0 20 * * 1-5 /Users/zheng/Documents/GitHub/season-k-line/scripts/run.sh
+```
+
+字段含义：
+
+| 字段 | 值 | 含义 |
+| :--- | :--- | :--- |
+| 分 | `0` | 第 0 分钟 |
+| 时 | `20` | 20 时 |
+| 日 | `*` | 任意日 |
+| 月 | `*` | 任意月 |
+| 周 | `1-5` | 周一至周五 |
+
+保存退出后，可用以下命令确认：
+
+```bash
+crontab -l            # 查看当前用户的 cron 任务
+```
+
+### 3. 验证日志
+
+每次到点跑完，可以查看最近一次日志：
+
+```bash
+ls -lt logs/ | head      # 最新生成的日志在最上面
+tail -f logs/run_*.log   # 实时追看
+```
+
+### 4. macOS 注意事项
+
+- macOS 默认 cron 在系统**休眠**期间不会执行；如果需要 Mac 睡眠唤醒后补跑，请改用 launchd（可单独告知，我再补一份 plist）。
+- 首次运行 cron 可能弹出「终端 / cron 想要访问磁盘文件」的权限提示，需要在 **系统设置 → 隐私与安全性 → 完全磁盘访问** 中给 `cron`（路径 `/usr/sbin/cron`）勾选授权。
+- cron 的环境变量极简，因此 `run.sh` 内部用的都是绝对路径；如果你把仓库换了路径，记得同步更新 crontab 中的路径。
+
+### 5. 取消调度
+
+```bash
+crontab -e            # 编辑后删掉这一行保存
+# 或者一键清空（慎用！会删除所有 cron 任务）
+# crontab -r
 ```
 
 ---
