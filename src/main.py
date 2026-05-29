@@ -22,8 +22,8 @@ MIN_DAILY_BARS = 600             # 最少日线数据量（不足则跳过）
 MIN_QUARTER_BARS = 40            # 最少季线数据量
 MA_WINDOW = 30                   # 季均线窗口（30 季）
 TREND_QUARTERS = 10              # 要求 MA30 连续向上的季度数
-LIMIT = None                     # 设置为整数则只跑前 N 只股票，None 跑全市场
-SLEEP_BETWEEN = 3.0              # 每只股票之间的休眠秒数，避免被限流
+LIMIT = None                      # 设置为整数则只跑前 N 只股票，None 跑全市场
+SLEEP_BETWEEN = 1.0              # 每只股票之间的休眠秒数，避免被限流
 
 # 输出目录：项目根目录下的 output/
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -39,12 +39,15 @@ CACHE_TTL_DAYS = 7             # 缓存有效期（天），到期后下次访�
 def classify_status(curr_close: float, curr_ma30: float) -> tuple[str, float]:
     """根据股价与 MA30 的关系返回 (形态状态, 偏离度)。"""
     dist = (curr_close - curr_ma30) / curr_ma30
+    abs_dist = abs(dist)
 
-    if curr_close < curr_ma30:
+    if dist > 0.15:
+        status = "持股/高位"
+    elif dist < -0.15:
         status = "形态走坏(跌破)"
-    elif 0 <= dist <= 0.05:
+    elif abs_dist <= 0.05:
         status = "买入区(回踩/支撑)"
-    elif 0.05 < dist <= 0.15:
+    elif abs_dist <= 0.15:
         status = "关注区(临近)"
     else:
         status = "持股/高位"

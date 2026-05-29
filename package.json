@@ -1,0 +1,16 @@
+{
+  "name": "season-k-line",
+  "version": "1.0.0",
+  "description": "A 股季线形态分析工具",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js",
+    "analyze": "node src/main.js"
+  },
+  "keywords": ["stock", "kline", "analysis"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "xlsx": "^0.18.5"
+  }
+}

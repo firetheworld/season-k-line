@@ -12,7 +12,18 @@
       "Bash(.venv/bin/python -c:*)",
       "Bash(nc:*)",
       "Bash(dig:*)",
-      "Bash(chmod:*)"
+      "Bash(chmod:*)",
+      "Bash(crontab -l:*)",
+      "Bash(./scripts/run.sh:*)",
+      "Bash(cat:*)",
+      "Bash(pmset -g log:*)",
+      "Bash(/Users/zheng/Documents/GitHub/season-k-line/scripts/run.sh)",
+      "Bash(sudo launchctl list:*)",
+      "Bash(log show:*)",
+      "Bash(crontab:*)",
+      "Bash(mail)",
+      "Bash(xattr:*)",
+      "Bash(launchctl list:*)"
     ]
   }
 }
